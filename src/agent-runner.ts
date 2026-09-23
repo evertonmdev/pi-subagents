@@ -2,7 +2,7 @@
  * agent-runner.ts — Core execution engine: creates sessions, runs agents, collects results.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
@@ -18,7 +18,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { BUILTIN_TOOL_NAMES, getAgentConfig, getConfig, getMemoryToolNames, getReadOnlyMemoryToolNames, getToolNamesForType } from "./agent-types.js";
-import { runInChildSessionContext } from "./child-context.js";
+import { type ChildSessionInfo, runInChildSessionContext } from "./child-context.js";
 import { buildParentContext, extractText } from "./context.js";
 import { DEFAULT_AGENTS } from "./default-agents.js";
 import { detectEnv } from "./env.js";
@@ -43,6 +43,7 @@ export const SUBAGENT_TOOL_NAMES = {
 
 /** Names of tools registered by this extension that subagents must NOT inherit. */
 const EXCLUDED_TOOL_NAMES: string[] = Object.values(SUBAGENT_TOOL_NAMES);
+const childContexts = new WeakMap<AgentSession, ChildSessionInfo>();
 
 /**
  * Canonical name of an extension for `extensions: [...]` allowlist matching.
@@ -236,7 +237,7 @@ export function installExtensionToolScope(
     /** Opt-in nested-delegation tool names to keep active despite the EXCLUDED strip. */
     nestedToolNames: Set<string>;
   },
-): void {
+): () => Set<string> {
   const { loader, toolNames, disallowedSet, extNames, narrowing, nestedToolNames } = ctx;
 
   // The names allowed right now. Mirrors the `ext:` opt-in flip: when any `ext:`
@@ -268,10 +269,20 @@ export function installExtensionToolScope(
     return keep;
   };
 
+  let initialized = false;
   const renarrow = () => {
     const allowed = inScope();
     const next = session.getAllTools().map((t) => t.name).filter((n) => allowed.has(n));
     const current = session.getActiveToolNames();
+    const hasToolRouter = loader.getExtensions().extensions.some(
+      (extension) => extensionCanonicalNames(extension.path).includes("tool-routing"),
+    );
+    if (hasToolRouter && initialized) {
+      const hasDisallowed = current.some((name) => !allowed.has(name));
+      if (hasDisallowed) session.setActiveToolsByName(current.filter((name) => allowed.has(name)));
+      return;
+    }
+    initialized = true;
     // setActiveToolsByName unconditionally rebuilds the system prompt, so skip
     // the no-op that steady-state turns would otherwise pay for every turn.
     if (next.length !== current.length || next.some((n, i) => n !== current[i])) {
@@ -297,6 +308,7 @@ export function installExtensionToolScope(
     }
     return priorBeforeToolCall?.(context, signal);
   };
+  return inScope;
 }
 
 /** Default max turns. undefined = unlimited (no turn limit). */
@@ -601,6 +613,10 @@ export async function runAgent(
   }
 
   let toolNames = getToolNamesForType(type);
+  const childInfo: ChildSessionInfo = {
+    isChild: true, agentId: options.agentId, type,
+    ...(process.env.HARNESS_PROJECT_TASK && { projectTaskId: process.env.HARNESS_PROJECT_TASK }),
+  };
 
   // Persistent memory: detect write capability and branch accordingly.
   // Account for disallowedTools — a tool in the base set but on the denylist is not truly available.
@@ -677,7 +693,14 @@ export async function runAgent(
   // It's only needed when we're neither loading everything without excludes
   // (`extensions: true` or a `"*"` wildcard) nor nothing (`noExtensions`).
   const loadAll = extensions === true || extensionsSpec?.wildcard === true;
-  const additionalExtensionPaths = extensionsSpec?.paths.length ? extensionsSpec.paths : undefined;
+  const additionalPaths = extensionsSpec?.paths.length ? [...extensionsSpec.paths] : [];
+  let projectPath: string | undefined;
+  if (!noExtensions && childInfo.projectTaskId && process.env.HARNESS_RUNTIME_MANIFEST) {
+    projectPath = join(dirname(process.env.HARNESS_RUNTIME_MANIFEST), "extensions", "project-intelligence", "index.ts");
+    if (!existsSync(projectPath)) throw new Error("Required project workflow extension is unavailable; refusing to run agent.");
+    if (!additionalPaths.includes(projectPath)) additionalPaths.push(projectPath);
+    keepNames.add("project-intelligence");
+  }
   // Pre-filter discovered set, captured by the override — the exclude-typo warning
   // must compare against this, not the surviving set (absence from survivors is
   // an exclude *succeeding*).
@@ -701,7 +724,7 @@ export async function runAgent(
     cwd: configCwd,
     agentDir,
     noExtensions,
-    additionalExtensionPaths,
+    additionalExtensionPaths: additionalPaths.length ? additionalPaths : undefined,
     extensionsOverride,
     noSkills,
     noPromptTemplates: true,
@@ -710,7 +733,10 @@ export async function runAgent(
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
   });
-  await runInChildSessionContext(() => loader.reload());
+  await runInChildSessionContext(childInfo, () => loader.reload());
+  if (projectPath && !loader.getExtensions().extensions.some(
+    (extension) => extensionCanonicalNames(extension.path).includes("project-intelligence"),
+  )) throw new Error("Required project workflow extension did not load; refusing to run agent.");
 
   // Plain entries in `tools:` are expected to be built-in names (extension tools
   // go through `ext:`), so an unknown name there is unambiguously a typo. Previously
@@ -931,7 +957,7 @@ export async function runAgent(
     sessionOpts.thinkingLevel = thinkingLevel;
   }
 
-  const { session } = await runInChildSessionContext(() => createAgentSession(sessionOpts));
+  const { session } = await runInChildSessionContext(childInfo, () => createAgentSession(sessionOpts));
 
   const baseSessionName = agentConfig?.name ?? type;
   session.setSessionName(
@@ -943,14 +969,14 @@ export async function runAgent(
   // (e.g. loading credentials, setting up state). Tool gating already happened
   // at session construction via the `tools:` allowlist above — no separate
   // post-bind filter is needed. All ExtensionBindings fields are optional.
-  await session.bindExtensions({
+  await runInChildSessionContext(childInfo, () => session.bindExtensions({
     onError: (err) => {
       options.onToolActivity?.({
         type: "end",
         toolName: `extension-error:${err.extensionPath}`,
       });
     },
-  });
+  }));
 
   // With `allowedToolNames` unset, the registry is scoped by `excludeTools` but
   // the ACTIVE set still needs managing: pi activates only its four default
@@ -959,7 +985,7 @@ export async function runAgent(
   // handled below by re-deriving scope from the loader's live extension maps —
   // `registerTool` writes into those same maps, so late arrivals are judged too.
   if (!noExtensions) {
-    installExtensionToolScope(session, {
+    childInfo.allowedTools = installExtensionToolScope(session, {
       loader,
       toolNames,
       disallowedSet,
@@ -968,6 +994,7 @@ export async function runAgent(
       nestedToolNames,
     });
   }
+  childContexts.set(session, childInfo);
 
   options.onSessionCreated?.(session);
 
@@ -1034,7 +1061,7 @@ export async function runAgent(
   // on counts as this run's output (a fresh session, so usually 0).
   const startLen = session.messages.length;
   try {
-    await session.prompt(effectivePrompt);
+    await runInChildSessionContext(childInfo, () => session.prompt(effectivePrompt));
   } finally {
     unsubTurns();
     collector.unsubscribe();
@@ -1084,7 +1111,11 @@ export async function resumeAgent(
     : () => {};
 
   try {
-    await session.prompt(prompt);
+    const sessionName = (session as any)._sessionName ?? (session as any).sessionName;
+    await runInChildSessionContext(
+      childContexts.get(session) ?? { isChild: true, agentId: sessionName, type: sessionName },
+      () => session.prompt(prompt),
+    );
   } finally {
     collector.unsubscribe();
     unsubEvents();
