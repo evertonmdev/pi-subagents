@@ -37,7 +37,7 @@ export function readAgentModels(cwd: string): Record<string, string> {
     let assignments: unknown;
     if ("agentModels" in settings) {
       assignments = (settings as { agentModels: unknown }).agentModels;
-    } else if (!("enabledModels" in settings) && !Array.isArray(settings)) {
+    } else if ((path === process.env.HARNESS_CODENAME_MODELS || path.endsWith("codename-models.json")) && !("enabledModels" in settings) && !Array.isArray(settings)) {
       assignments = settings;
     }
     if (!assignments) continue;

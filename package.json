@@ -1,7 +1,8 @@
 {
   "name": "@tintinweb/pi-subagents",
-  "version": "0.16.1",
-  "description": "A pi extension extension that brings smart Claude Code-style autonomous sub-agents to pi.",
+  "version": "0.22.0",
+  "type": "module",
+  "description": "A pi extension that brings Claude Code-like sub-agents and workflow orchestration to pi — parallel execution, live widget, fleet view, custom agent types, mid-run steering, dynamic workflows, Claude Code compatibility, look and feel.",
   "author": "tintinweb",
   "license": "MIT",
   "repository": {
@@ -24,17 +25,17 @@
     "autonomous"
   ],
   "peerDependencies": {
-    "@earendil-works/pi-ai": ">=0.80.0",
-    "@earendil-works/pi-coding-agent": ">=0.80.0",
-    "@earendil-works/pi-tui": ">=0.80.0"
+    "@earendil-works/pi-ai": ">=1.1.0",
+    "@earendil-works/pi-coding-agent": ">=1.1.0",
+    "@earendil-works/pi-tui": ">=1.1.0",
+    "typebox": "*"
   },
   "dependencies": {
-    "@sinclair/typebox": "^0.34.49",
-    "croner": "^10.0.1",
-    "nanoid": "^5.0.0"
+    "croner": "10.0.1",
+    "nanoid": "6.0.2"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run build",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -42,17 +43,22 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check src/ test/",
     "lint:fix": "biome check --fix src/ test/",
-    "test:coverage": "vitest run --coverage"
+    "check": "npm run lint && npm run typecheck && npm run test",
+    "test:coverage": "vitest run --coverage",
+    "bench": "vitest bench",
+    "bench:ab": "node test/perf/ab.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.14",
-    "@earendil-works/pi-ai": "0.84.2",
-    "@earendil-works/pi-coding-agent": "0.84.2",
-    "@earendil-works/pi-tui": "0.84.2",
-    "@types/node": "^25.5.0",
-    "@vitest/coverage-istanbul": "^4.1.10",
-    "typescript": "^6.0.0",
-    "vitest": "^4.0.18"
+    "@biomejs/biome": "2.6.2",
+    "@earendil-works/pi-ai": "1.4.0",
+    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@earendil-works/pi-tui": "1.4.0",
+    "@sinclair/typebox": "0.34.52",
+    "@types/node": "26.6.5",
+    "@vitest/coverage-istanbul": "5.0.5",
+    "typebox": "1.4.3",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
   },
   "pi": {
     "extensions": [

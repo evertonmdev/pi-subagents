@@ -62,7 +62,7 @@ Inspect the database. No active_agent prompt tag is needed.
     const model = faux.getModel();
     const backend = fauxModelBackend(model);
     backend.modelRegistry.runtime = backend.modelRuntime;
-    return runAgent({ cwd: root, getSystemPrompt: () => "parent", model,
+    return runAgent({ cwd: root, isProjectTrusted: () => true, getSystemPrompt: () => "parent", model,
       modelRegistry: backend.modelRegistry,
     } as ExtensionContext, "database", "probe", {
       pi: { exec: async () => ({ code: 1, stdout: "", stderr: "" }) } as unknown as ExtensionAPI,

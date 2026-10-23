@@ -14,7 +14,7 @@
 - Read files in full before wide-ranging changes, before editing files you have not fully inspected, and when asked to investigate or audit. Do not rely on search snippets for broad changes.
 - No `any` unless absolutely necessary.
 - Inline single-line helpers that have only one call site.
-- Check `node_modules` for external API types (`@earendil-works/pi-*`, `@sinclair/typebox`, etc.); don't guess.
+- Check `node_modules` for external API types (`@earendil-works/pi-*`, `typebox`, etc.); don't guess.
 - **No inline imports** (`await import()`, `import("pkg").Type`, dynamic type imports). Top-level imports only.
 - Never remove or downgrade code to fix type errors from outdated deps; upgrade the dep instead.
 - Match the surrounding code style — it is enforced by biome (`biome.json`).
@@ -23,9 +23,29 @@
 - This is a pi extension. Respect the Claude Code-compatible tool names, calling conventions, and UI patterns the extension deliberately mirrors; don't diverge from them without a stated reason.
 - When reviewing a diff, favor solutions that are elegant, not overengineered — flag needless abstraction, layering, or defensive code that the change doesn't warrant.
 
+## Documentation
+
+Read the file that covers a surface before changing its behavior; update it in the same change.
+
+| File | Covers |
+|---|---|
+| `README.md` | User-facing reference: features, install, tool parameter tables, commands, settings and defaults, the event table, the RPC channel list, and the `src/` file map (`## Architecture`). Source of truth for defaults and setting names. |
+| `docs/workflows.md` | `SubagentWorkflow` in depth — how the model writes a script, editing and re-running it, saving a named workflow, `agent()` options, recipes, troubleshooting. Examples in `examples/workflows/`. |
+| `docs/rpc.md` | Calling this extension from another pi extension — `pi.events` lifecycle events (`subagents:completed`, `subagents:ready`, …), the `subagents:rpc:*` channels (`ping`, `spawn`, `stop`, `consume`), spawn options, error strings, and the `Symbol.for("pi-subagents:manager")` registry. Source: `src/cross-extension-rpc.ts`. |
+| `CONTRIBUTING.md` | Contributor guidelines and quality bar. |
+| `SECURITY.md` | Vulnerability reporting. |
+
+`README.md` holds the reference tables and links out; `docs/` holds the long-form guides. Each guide states its audience in its first three lines — read that before deciding it is the wrong file. Renaming an event, an RPC channel, a reply-envelope field, or a workflow global is a docs change too.
+
+Cite code by symbol or quoted string (`spawnTopLevel` in `src/index.ts`), never by line number: line numbers go stale on any edit above them.
+
 ## Commands
 
 - After code changes (not docs), run the full check suite and fix all errors and warnings:
+  ```bash
+  npm run check       # lint + typecheck + test (what CI runs)
+  ```
+  The steps individually, when you need to isolate a failure:
   ```bash
   npm run lint        # biome
   npm run typecheck   # tsc --noEmit
@@ -35,6 +55,7 @@
 - `npm run test` runs the whole suite, including `*-e2e.test.ts` files. To iterate on a single file, run it directly: `npx vitest run test/<file>.test.ts`.
 - If you create or modify a test file, run it and iterate on the test or implementation until it passes.
 - `npm run build` compiles with `tsc`; run it only when verifying the build output or when requested.
+- `npm run bench` runs the benchmarks in `test/perf/*.bench.ts` (absolute timings, ~1 min). Opt-in: it is not part of the check suite, and `npm run test` never picks bench files up. `npm run bench:ab -- <ref>` benchmarks the working tree against another commit and prints the delta — use it for a PR's `## Performance` section. The `*.perf.test.ts` guards beside them assert operation counts, not time, and DO run in the normal suite.
 - For ad-hoc scripts, write them to a temp file (e.g. `/tmp`), run, edit if needed, remove when done. Don't embed multi-line scripts in `bash` commands.
 
 ## Git
@@ -48,13 +69,46 @@
 
 See `CONTRIBUTING.md` for the contributor guidelines and quality bar.
 
-When reviewing PRs:
+### Filing PRs
+
+Write the body to a temp file and pass `--body-file` (`gh pr create`, `gh pr edit`); never multi-line markdown via `--body`. Create or edit a PR only when the user asks.
+
+- One logical change per PR. Title in conventional-commit form (`fix(ui): ...`), imperative, no trailing period.
+- Self-review the diff before filing; drop unrelated refactors and leftover debug code.
+- Write for a reviewer who will not read the whole diff: what changed, then what it costs.
+- Technical prose, no emojis, no marketing.
+- Every claim checkable — from the diff, or from a command you actually ran. Never quote a benchmark, test count, or "no change in output" you did not measure.
+- State what the change does *not* do: deliberate omissions, known gaps, untested surfaces.
+
+**Relations** — get the verbs right, and note `States as of opening.`
+
+- `Closes #N` only if the PR fully resolves N. Otherwise name the part delivered and say N stays open.
+- A merge does not auto-close another PR: say **supersedes**, credit the author (`thanks @user`), and say what of theirs was left out and why.
+- Name PRs touching the same lines; say whether it is a design conflict or just a rebase.
+
+**Sections**, in this order. Omit one only when it is genuinely empty, and say so:
+
+| Section | Content |
+|---|---|
+| Lead-in (no heading) | What this closes, supersedes, or partly addresses. |
+| `## Summary` | The problem and why it matters — not how it is fixed. Enumerate distinct failure modes. |
+| `## What changed` | The design: the one idea, then its consequences. Name files/symbols only where they help. |
+| `## Related work` | Table: number, title, state, relation to this PR. |
+| `## Behavior and compatibility` | Side effects, breaking changes (or an explicit "none", with reasoning), defaults, settings, migration. |
+| `## Performance` | Numbers with the method that produced them. "No measurable change" only if measured. |
+| `## Testing` | Commands and results, new coverage, and what is **not** covered. |
+
+Add sections a change needs; use fenced `text` blocks or screenshots for UI changes.
+
+Testing section: paste real results (`npm run lint`, `npm run typecheck`, `npm run build`, `npm run test` with pass/skip/file counts), not "tests pass". Mutation-check every new assertion — break the source line, confirm red, restore — and say what you broke.
+
+### Reviewing PRs
 
 - Do not run `gh pr checkout`, `git switch`, or otherwise move the worktree to the PR branch unless the user explicitly asks.
 - Use `gh pr view`, `gh pr diff`, `gh api`, and local `git show`/`git diff` against fetched refs to inspect PR metadata, commits, and patches without changing branches.
 - If you need PR file contents, fetch/read them into temporary files or use `git show <ref>:<path>` without switching branches.
 
-When posting issue/PR comments:
+### Posting issue and PR comments
 
 - Write the comment to a temp file and post with `gh issue/pr comment --body-file` (never multi-line markdown via `--body`).
 - Keep comments concise, technical, and in the user's tone.
@@ -81,11 +135,10 @@ Location: `CHANGELOG.md` (single file, [Keep a Changelog](https://keepachangelog
 Before a release:
 
 - Update `CHANGELOG.md` — move the `## [Unreleased]` entries under a new `## [X.Y.Z]` version section, and add a fresh empty `## [Unreleased]` for the next cycle.
-- Update `README.md` if user-facing behavior changed (features list, settings, usage).
+- Update `README.md` if user-facing behavior changed (features list, settings, usage), and the matching guide in `docs/` if the change touches workflows or the event/RPC surface.
 - Run the full check suite plus the e2e tests, and fix anything that fails:
   ```bash
-  npm run lint
-  npm run typecheck
+  npm run check                    # lint + typecheck + test
   npm run test:e2e                 # faux/scripted e2e — no network, no keys
   npm run build
   ```
@@ -95,6 +148,7 @@ Before a release:
   ```
   `PI_E2E_LIVE=1` swaps the scripted faux suite for the live one (the faux suite is `skipIf(LIVE)`).
   (`prepublishOnly` runs lint + typecheck + test + build; the live e2e is the smoke test to run by hand before publishing.)
+- Inspect the publish tarball with `npm pack --dry-run` and eyeball the output: the version is right, `src/` (pi loads `pi.extensions: ./src/index.ts`), `dist/`, `README.md`, `CHANGELOG.md` and `LICENSE` are present, and nothing stray slipped past `.npmignore`. Read-only; it writes no tarball. `prepublishOnly` builds but never checks what actually ships.
 
 **Never publish.** The user runs `npm version` / `npm publish` and any tagging manually. Do not run those commands unless the user explicitly asks.
 

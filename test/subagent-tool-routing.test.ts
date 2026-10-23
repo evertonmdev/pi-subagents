@@ -30,6 +30,9 @@ const {
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   createAgentSession,
+  createMcpExtension: () => ({ name: "mcp", factory: () => {} }),
+  createCodemodeExtension: () => ({ name: "codemode", factory: () => {} }),
+  createToolSearchExtension: () => ({ name: "tool-search", factory: () => {} }),
   DefaultResourceLoader: class {
     opts: any;
     constructor(options: any) {
@@ -79,6 +82,7 @@ describe("subagent tool routing resolution and inheritance", () => {
       session: {
         messages: [],
         getActiveToolNames: () => ["read", "write"],
+        getToolDefinition: () => undefined,
         getAllTools: () => [{ name: "read" }, { name: "write" }, { name: "bash" }],
         setActiveToolsByName: vi.fn(),
         subscribe: vi.fn(() => () => {}),
@@ -148,6 +152,7 @@ describe("subagent tool routing resolution and inheritance", () => {
 
     const ctx = {
       cwd: tmp,
+      isProjectTrusted: () => true,
       getSystemPrompt: () => "system",
       model: { id: "test", provider: "test" },
       modelRegistry: { find: () => undefined },
@@ -187,7 +192,7 @@ describe("subagent tool routing resolution and inheritance", () => {
       prompt: vi.fn(async () => { contexts.push(getChildSessionInfo()); }),
     };
     createAgentSession.mockResolvedValue({ session });
-    await runAgent({ cwd: tmp, getSystemPrompt: () => "system",
+    await runAgent({ cwd: tmp, isProjectTrusted: () => true, getSystemPrompt: () => "system",
       model: { id: "test", provider: "test" }, modelRegistry: { find: () => undefined },
     } as any, "backend", "implement", {
       pi: { exec: async () => ({ code: 0, stdout: "", stderr: "" }) } as any,
@@ -213,7 +218,7 @@ describe("subagent tool routing resolution and inheritance", () => {
       disallowedTools: ["supabase_run_readonly_query"], extensions: true,
       skills: false, systemPrompt: "inspect", promptMode: "replace",
     }]]));
-    await runAgent({ cwd: tmp, getSystemPrompt: () => "system",
+    await runAgent({ cwd: tmp, isProjectTrusted: () => true, getSystemPrompt: () => "system",
       model: { id: "test", provider: "test" }, modelRegistry: { find: () => undefined },
     } as any, "db", "inspect", {
       pi: { exec: async () => ({ code: 0, stdout: "", stderr: "" }) } as any,
@@ -251,6 +256,7 @@ describe("subagent tool routing resolution and inheritance", () => {
 
     const ctx = {
       cwd: tmp,
+      isProjectTrusted: () => true,
       getSystemPrompt: () => "system",
       model: { id: "test", provider: "test" },
       modelRegistry: { find: () => undefined },
@@ -292,6 +298,7 @@ describe("subagent tool routing resolution and inheritance", () => {
 
     const ctx = {
       cwd: tmp,
+      isProjectTrusted: () => true,
       getSystemPrompt: () => "system",
       model: { id: "test", provider: "test" },
       modelRegistry: { find: () => undefined },
@@ -315,7 +322,7 @@ describe("installExtensionToolScope coordination with tool-routing", () => {
     const allowed = installExtensionToolScope(session, {
       loader: { getExtensions: () => ({ extensions: [{ path: "/ext/mcp.ts", tools }] }) } as any,
       toolNames: ["read"], disallowedSet: new Set(["forbidden"]), extNames: new Set(["mcp"]),
-      narrowing: new Map(), nestedToolNames: new Set(),
+      narrowing: new Map(), readmitToolNames: new Set(), nestedCallGate: {},
     });
     tools.set("mcp_query", {}); tools.set("forbidden", {});
     expect(allowed()).toEqual(new Set(["read", "mcp_query"]));
@@ -355,7 +362,7 @@ describe("installExtensionToolScope coordination with tool-routing", () => {
       disallowedSet: new Set(["bash"]),
       extNames: new Set(),
       narrowing: new Map(),
-      nestedToolNames: new Set(),
+      readmitToolNames: new Set(), nestedCallGate: {},
     });
 
     // 1. Initial renarrow activated allowed tools ['read', 'write']

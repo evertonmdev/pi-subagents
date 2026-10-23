@@ -13,7 +13,10 @@ vi.mock("../src/agent-runner.js", async importOriginal => ({
   ...await importOriginal<typeof import("../src/agent-runner.js")>(),
   runAgent: vi.fn(),
 }));
-vi.mock("../src/worktree.js", () => ({ createWorktree: vi.fn(), cleanupWorktree: vi.fn(), pruneWorktrees: vi.fn() }));
+vi.mock("../src/worktree.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/worktree.js")>(),
+  createWorktree: vi.fn(), cleanupWorktree: vi.fn(), pruneWorktrees: vi.fn(async () => {}),
+}));
 
 let env: ReturnType<typeof hermeticDir>;
 const managers: AgentManager[] = [];
